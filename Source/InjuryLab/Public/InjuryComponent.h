@@ -83,8 +83,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Tuning", meta=(ClampMin="0", ClampMax="1")) float InjuredSensitivityMultiplier = 0.3f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Tuning") EInjuryStackingPolicy ArmStackingPolicy = EInjuryStackingPolicy::Unified;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Tuning") EInjuryStackingPolicy LegStackingPolicy = EInjuryStackingPolicy::Unified;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash", meta=(ClampMin="0.01")) float FlashDurationSeconds = 3;
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash", meta=(ClampMin="0.01")) float StunDurationSeconds = 1.5f;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash", meta=(ClampMin="0.01")) float FlashDurationSeconds = 5;
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash", meta=(ClampMin="0.01")) float StunDurationSeconds = 1.0f;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash", meta=(ClampMin="0", ClampMax="1")) float BlindInitialOpacity = 1;
     // 归一化曲线：横轴 0–1 为时间进度，纵轴 1–0 为剩余透明度；空值使用 Ease Out。
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Injury|Flash") TObjectPtr<UCurveFloat> BlindFadeCurve;
@@ -164,7 +164,9 @@ public:
     UFUNCTION(BlueprintPure, Category="Injury|State") float GetSensitivityMultiplier() const { return IsRegionBroken(EInjuryRegion::Torso) ? InjuredSensitivityMultiplier : 1.f; }
     UFUNCTION(BlueprintPure, Category="Injury|State") float GetReloadDurationMultiplier() const { return State.ReloadDuration(); }
     UFUNCTION(BlueprintPure, Category="Injury|State") float GetReloadSpeedMultiplier() const { return State.ReloadSpeed(); }
-    UFUNCTION(BlueprintPure, Category="Injury|State") float GetMoveSpeedMultiplier() const { return State.MoveSpeed(); }
+    // 致盲（震撼弹）期间由表现层写入的额外移速系数，1 表示无影响；不影响换弹与武器动画
+    UPROPERTY(BlueprintReadWrite, Category="Injury|Flash") float BlindMoveScale = 1.f;
+    UFUNCTION(BlueprintPure, Category="Injury|State") float GetMoveSpeedMultiplier() const { return State.MoveSpeed() * FMath::Clamp(BlindMoveScale, 0.05f, 1.f); }
 
 protected:
     virtual void BeginPlay() override;
