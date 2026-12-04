@@ -1,8 +1,17 @@
 #include "InjuryLabWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Components/ProgressBar.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/KismetRenderingLibrary.h"
 void UInjuryLabWidget::NativeConstruct()
 {
     Super::NativeConstruct();
@@ -11,7 +20,10 @@ void UInjuryLabWidget::NativeConstruct()
 void UInjuryLabWidget::SetInjuryComponent(UInjuryComponent* C) { InjuryComponent=C; RefreshDisplay(); }
 void UInjuryLabWidget::NativeTick(const FGeometry& G, float DT)
 {
-    Super::NativeTick(G,DT); RefreshClock+=DT;
+    Super::NativeTick(G,DT);
+    EnsureFlashLayer();
+    AdvanceStunFrame(DT);
+    RefreshClock+=DT;
     if (RefreshClock>=0.1f) { RefreshClock=0; RefreshDisplay(); }
 }
 void UInjuryLabWidget::RefreshDisplay()
@@ -58,4 +70,123 @@ void UInjuryLabWidget::RefreshDisplay()
     Bar(TEXT("ProgressBar_Part_RightArm"),EInjuryRegion::RightArm);
     Bar(TEXT("ProgressBar_Part_LeftLeg"),EInjuryRegion::LeftLeg);
     Bar(TEXT("ProgressBar_Part_RightLeg"),EInjuryRegion::RightLeg);
+}
+
+void UInjuryLabWidget::PlayStunFrame(UImage* Target, float InitialOpacity, float FadeSeconds)
+{
+    if (!WidgetTree) return;
+    UImage* Image = Target ? Target : Cast<UImage>(WidgetTree->FindWidget(FName(TEXT("VisualEffectsLayer_1"))));
+    if (!Image) return;
+    ActiveFadeSeconds = FadeSeconds > 0.f ? FadeSeconds : StunFrameFadeSeconds;
+    ActiveInitialOpacity = FMath::Clamp(InitialOpacity >= 0.f ? InitialOpacity : StunFrameInitialOpacity, 0.f, 1.f);
+    // 夹帧在当帧渲染时完成，下一帧再贴上去，避免拿到未渲染完的目标。
+    if (!CaptureViewFrame()) return;
+    StunFrameImage = Image;
+    StunFrameElapsed = 0.f;
+    StunFrameOpacity = 0.f;
+    bStunFrameActive = false;
+    bStunFramePending = true;
+}
+
+void UInjuryLabWidget::StopStunFrame()
+{
+    bStunFrameActive = false;
+    bStunFramePending = false;
+    StunFrameElapsed = 0.f;
+    StunFrameOpacity = 0.f;
+    if (StunFrameImage) StunFrameImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, 0.f));
+}
+
+// 用场景捕获组件抓一帧玩家视野：不落盘、不含 UI，颜色按显示用 sRGB 输出。
+UTextureRenderTarget2D* UInjuryLabWidget::CaptureViewFrame()
+{
+    UWorld* World = GetWorld();
+    APlayerController* PC = GetOwningPlayer();
+    if (!World || !PC || !PC->PlayerCameraManager) return nullptr;
+    const FVector2D ViewSize = UWidgetLayoutLibrary::GetViewportSize(this);
+    const int32 W = FMath::Clamp(FMath::RoundToInt(ViewSize.X), 2, 8192);
+    const int32 H = FMath::Clamp(FMath::RoundToInt(ViewSize.Y), 2, 8192);
+    if (!StunFrameTarget || StunFrameTarget->SizeX != W || StunFrameTarget->SizeY != H)
+        StunFrameTarget = UKismetRenderingLibrary::CreateRenderTarget2D(this, W, H, RTF_RGBA8_SRGB);
+    if (!StunFrameTarget) return nullptr;
+    if (!ViewCapture)
+    {
+        ViewCapture = NewObject<USceneCaptureComponent2D>(PC, TEXT("InjuryStunFrameCapture"));
+        ViewCapture->bCaptureEveryFrame = false;
+        ViewCapture->bCaptureOnMovement = false;
+        ViewCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
+        // 稀疏截帧时保持渲染状态，避免每张图都从头重建导致闪烁或残留。
+        ViewCapture->bAlwaysPersistRenderingState = true;
+        ViewCapture->RegisterComponent();
+    }
+    APlayerCameraManager* Cam = PC->PlayerCameraManager;
+    ViewCapture->TextureTarget = StunFrameTarget;
+    ViewCapture->SetWorldLocationAndRotation(Cam->GetCameraLocation(), Cam->GetCameraRotation());
+    ViewCapture->FOVAngle = Cam->GetFOVAngle();
+    ViewCapture->CaptureScene();
+    UE_LOG(LogTemp, Log, TEXT("StunFrame: captured %.2f"), World->GetTimeSeconds());
+    return StunFrameTarget;
+}
+
+void UInjuryLabWidget::AdvanceStunFrame(float DeltaTime)
+{
+    if (bAutoPlayStunFrame && InjuryComponent)
+    {
+        // 通道重新计时（剩余时间跳增）也算一次新的触发，否则持续时间内再按 X 不会换图。
+        const bool bStunned = InjuryComponent->IsStunned();
+        const float Remaining = InjuryComponent->GetStunRemainingSeconds();
+        if (bStunned && (!bStunWasStunned || Remaining > LastStunRemaining + 0.05f)) PlayStunFrame();
+        bStunWasStunned = bStunned;
+        LastStunRemaining = Remaining;
+    }
+    if (!StunFrameImage) return;
+    if (bStunFramePending && StunFrameTarget)
+    {
+        StunFrameBrush.SetResourceObject(StunFrameTarget);
+        StunFrameBrush.DrawAs = ESlateBrushDrawType::Image;
+        StunFrameBrush.Tiling = ESlateBrushTileType::NoTile;
+        StunFrameBrush.ImageSize = FVector2D(StunFrameTarget->SizeX, StunFrameTarget->SizeY);
+        StunFrameImage->SetBrush(StunFrameBrush);
+        StunFrameOpacity = ActiveInitialOpacity;
+        StunFrameImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, StunFrameOpacity));
+        bStunFramePending = false;
+        bStunFrameActive = true;
+        StunFrameElapsed = 0.f;
+        return;
+    }
+    if (!bStunFrameActive) return;
+    StunFrameElapsed += DeltaTime;
+    const float Remaining = FMath::Clamp(1.f - StunFrameElapsed / FMath::Max(0.01f, ActiveFadeSeconds), 0.f, 1.f);
+    StunFrameOpacity = ActiveInitialOpacity * Remaining;
+    StunFrameImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, StunFrameOpacity));
+    if (Remaining <= 0.f) { bStunFrameActive = false; StunFrameOpacity = 0.f; }
+}
+
+// 给闪光层兜一张纯白图：蓝图里已指定图片就尊重蓝图，不覆盖。
+void UInjuryLabWidget::EnsureFlashLayer()
+{
+    if (FlashLayer || !WidgetTree) return;
+    UImage* Layer = Cast<UImage>(WidgetTree->FindWidget(FName(TEXT("VisualEffectsLayer_0"))));
+    if (!Layer) return;
+    FlashLayer = Layer;
+    // 默认强制纯白：蓝图里那张 T_VFX_Flash 是带底色的贴图，铺上去不像白屏。
+    if (!bFlashLayerWhiteBrush && Layer->GetBrush().GetResourceObject()) return;
+    UTexture2D* White = UTexture2D::CreateTransient(4, 4, PF_B8G8R8A8);
+    if (!White) return;
+    White->SRGB = true;
+    FTexture2DMipMap& Mip = White->GetPlatformData()->Mips[0];
+    if (uint8* Data = static_cast<uint8*>(Mip.BulkData.Lock(LOCK_READ_WRITE)))
+    {
+        FMemory::Memset(Data, 255, 4 * 4 * 4);
+        Mip.BulkData.Unlock();
+    }
+    White->UpdateResource();
+    WhiteTexture = White;
+    FSlateBrush Brush;
+    Brush.SetResourceObject(White);
+    Brush.DrawAs = ESlateBrushDrawType::Image;
+    Brush.Tiling = ESlateBrushTileType::NoTile;
+    const FVector2D Size = UWidgetLayoutLibrary::GetViewportSize(this);
+    Brush.ImageSize = (Size.X > 1.f && Size.Y > 1.f) ? Size : FVector2D(1920.f, 1080.f);
+    Layer->SetBrush(Brush);
 }
