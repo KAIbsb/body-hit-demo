@@ -33,18 +33,18 @@ private:
     void EnsureOverlay();
     void DestroyOverlay();
     void RefreshViewportSize();
-    void UpdateFlash(float FlashOpacity, double Now);
+    void UpdateFlash(float FlashOpacity);
     void UpdateStun(float StunOpacity, double Now, float DeltaSeconds);
-    void CaptureFreezeFrame();
     void CaptureStunView();
     void ApplyBlurredTexture(const FString& Path, TSharedPtr<SImage>& Target, FSlateBrush& Brush, float& OutAlphaStart);
     void PlayTinnitus();
     void StopTinnitus();
+    void ClearStunVisual();
+    void ClearFlashVisual();
 
     TSharedPtr<SOverlay> Root;
     TSharedPtr<SImage> FlashImage;
     TSharedPtr<SImage> FlashCore;
-    TSharedPtr<SImage> FreezeImage;
     TSharedPtr<SImage> StunViewImage;
     TSharedPtr<SImage> Vignette;
     TSharedPtr<SImage> StunTint;
@@ -52,7 +52,6 @@ private:
 
     FSlateBrush FlashBrush;
     FSlateBrush CoreBrush;
-    FSlateBrush FreezeBrush;
     FSlateBrush StunViewBrush;
     FSlateBrush VignetteBrush;
     FSlateBrush StunBrush;
@@ -60,12 +59,10 @@ private:
 
     UPROPERTY() TObjectPtr<UTexture2D> CoreTexture;
     UPROPERTY() TObjectPtr<UTexture2D> VignetteTexture;
-    UPROPERTY() TObjectPtr<UTexture2D> FreezeTexture;
     UPROPERTY() TObjectPtr<UTexture2D> StunViewTexture;
     UPROPERTY() TObjectPtr<USoundBase> TinnitusAsset;
     UPROPERTY() TObjectPtr<UAudioComponent> TinnitusAudio;
 
-    FString FreezePath;
     FString StunViewPath;
     FVector2D ViewportSize = FVector2D(1280.f, 720.f);
 
@@ -75,7 +72,6 @@ private:
     double StunStart = 0.0;
     double FreezeStart = -1.0;
     double StunViewStart = -1.0;
-    float FreezeAlpha = 0.f;
     float StunViewAlpha = 0.f;
 
     FVector2D ShakeOffset = FVector2D::ZeroVector;
@@ -83,7 +79,8 @@ private:
     FRotator SmoothedRotation = FRotator::ZeroRotator;
     bool bRotationInit = false;
     bool bStunSlowApplied = false;
-    bool bDurationsApplied = false;
+    bool bStunVisualOff = false;
+    bool bFlashVisualOff = false;
     float SavedMoveMultiplier = 1.f;
     float SavedMaxAcceleration = 2048.f;
     bool bMoveTest = false;

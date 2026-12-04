@@ -114,7 +114,7 @@ void UBlindEffectsSubsystem::RefreshViewportSize()
     if (!FMath::IsNearlyEqual(Size.X, ViewportSize.X) || !FMath::IsNearlyEqual(Size.Y, ViewportSize.Y))
     {
         ViewportSize = Size;
-        FlashBrush.ImageSize = Size; CoreBrush.ImageSize = Size; FreezeBrush.ImageSize = Size;
+        FlashBrush.ImageSize = Size; CoreBrush.ImageSize = Size;
         StunViewBrush.ImageSize = Size; VignetteBrush.ImageSize = Size; StunBrush.ImageSize = Size; StunWhiteBrush.ImageSize = Size;
     }
 }
@@ -171,7 +171,6 @@ void UBlindEffectsSubsystem::EnsureOverlay()
     StunViewImage = SNew(SImage).Image(&StunViewBrush).ColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
     StunTint = SNew(SImage).Image(&StunBrush).ColorAndOpacity(FSlateColor(FLinearColor(0.72f, 0.82f, 1.f, 0.f)));
     StunWhite = SNew(SImage).Image(&StunWhiteBrush).ColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
-    FreezeImage = SNew(SImage).Image(&FreezeBrush).ColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
     FlashCore = SNew(SImage).Image(&CoreBrush).ColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
     FlashImage = SNew(SImage).Image(&FlashBrush).ColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
 
@@ -180,7 +179,6 @@ void UBlindEffectsSubsystem::EnsureOverlay()
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[Vignette.ToSharedRef()]
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[StunTint.ToSharedRef()]
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[StunWhite.ToSharedRef()]
-        + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[FreezeImage.ToSharedRef()]
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[FlashCore.ToSharedRef()]
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)[FlashImage.ToSharedRef()];
     Root->SetVisibility(EVisibility::HitTestInvisible);
@@ -192,7 +190,7 @@ void UBlindEffectsSubsystem::DestroyOverlay()
     if (Root.IsValid() && GEngine && GEngine->GameViewport)
         GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
     Root.Reset();
-    FlashImage.Reset(); FlashCore.Reset(); FreezeImage.Reset(); StunViewImage.Reset(); Vignette.Reset(); StunTint.Reset(); StunWhite.Reset();
+    FlashImage.Reset(); FlashCore.Reset(); StunViewImage.Reset(); Vignette.Reset(); StunTint.Reset(); StunWhite.Reset();
 }
 
 void UBlindEffectsSubsystem::StartMoveTest()
@@ -214,20 +212,13 @@ bool UBlindEffectsSubsystem::Tick(float DeltaSeconds)
     RefreshViewportSize();
 
     const UBlindEffectsSettings* S = UBlindEffectsSettings::Get();
-    if (!bDurationsApplied)
-    {
-        if (S->FlashWhiteSeconds > 0.f) Injury->FlashDurationSeconds = S->FlashWhiteSeconds;
-        if (S->StunWhiteSeconds > 0.f) Injury->StunDurationSeconds = S->StunWhiteSeconds;
-        bDurationsApplied = true;
-    }
-
     UWorld* World = GetGameInstance()->GetWorld();
     const double Now = World->GetTimeSeconds();
     const float Flash = Injury->GetFlashOpacity();
     const float Stun = Injury->GetStunOpacity();
 
-    if (Flash > 0.02f && !bFlashActive) { FlashStart = Now; CaptureFreezeFrame(); }
-    if (Stun > 0.02f && !bStunActive) { StunStart = Now; CaptureStunView(); PlayTinnitus(); }
+    if (Flash > 0.02f && !bFlashActive) { FlashStart = Now; }
+    if (Stun > 0.02f && !bStunActive) { StunStart = Now; if (S->bEnableStunVisual) CaptureStunView(); PlayTinnitus(); }
     bFlashActive = Flash > 0.02f;
     bStunActive = Stun > 0.02f;
 
@@ -252,37 +243,36 @@ bool UBlindEffectsSubsystem::Tick(float DeltaSeconds)
         }
     }
 
-    UpdateFlash(Flash, Now);
-    UpdateStun(Stun, Now, DeltaSeconds);
+    if (S->bEnableFlashVisual)
+    {
+        UpdateFlash(Flash);
+        bFlashVisualOff = false;
+    }
+    else if (!bFlashVisualOff)
+    {
+        bFlashVisualOff = true;
+        ClearFlashVisual();
+    }
+    if (S->bEnableStunVisual)
+    {
+        UpdateStun(Stun, Now, DeltaSeconds);
+        bStunVisualOff = false;
+    }
+    else if (!bStunVisualOff)
+    {
+        bStunVisualOff = true;
+        ClearStunVisual();
+    }
     return true;
 }
 
-void UBlindEffectsSubsystem::UpdateFlash(float FlashOpacity, double Now)
+void UBlindEffectsSubsystem::UpdateFlash(float FlashOpacity)
 {
     if (!FlashImage.IsValid()) return;
-    const float Age = static_cast<float>(Now - FlashStart);
-    const UBlindEffectsSettings* S = UBlindEffectsSettings::Get();
-    const float Pulse = 1.f + S->FlashPulseStrength * FMath::Sin(Age * 34.f) * FMath::Exp(-Age * 7.f);
-    FlashImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(FlashOpacity * Pulse, 0.f, 1.f))));
-    FlashCore->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.97f, 0.92f, FMath::Clamp(FlashOpacity * 0.55f, 0.f, 1.f))));
-
-    if (FreezeStart >= 0.0)
-    {
-        const float T = static_cast<float>(Now - FreezeStart);
-        const float Span = FMath::Max(0.1f, UBlindEffectsSettings::Get()->FreezeFrameFadeSeconds);
-        FreezeAlpha = FMath::Clamp(1.f - T / Span, 0.f, 1.f);
-        if (T >= Span) { FreezeStart = -1.0; FreezeAlpha = 0.f; }
-        if (FreezeImage.IsValid())
-        {
-            FreezeImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, FreezeAlpha)));
-            FreezeImage->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
-            FreezeImage->SetRenderTransform(FSlateRenderTransform(FScale2D(1.f + 0.035f * FMath::Clamp(T / Span, 0.f, 1.f))));
-        }
-    }
-    else if (FreezeImage.IsValid())
-    {
-        FreezeImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
-    }
+    // 只做纯白渐隐：起手脉冲和截图定格会被看成第二次闪烁和一张静止占位图。
+    FlashImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(FlashOpacity, 0.f, 1.f))));
+    if (FlashCore.IsValid())
+        FlashCore->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.97f, 0.92f, FMath::Clamp(FlashOpacity * 0.55f, 0.f, 1.f))));
 }
 
 void UBlindEffectsSubsystem::UpdateStun(float StunOpacity, double Now, float DeltaSeconds)
@@ -373,40 +363,7 @@ void UBlindEffectsSubsystem::UpdateStun(float StunOpacity, double Now, float Del
     StunTint->SetRenderTransform(FSlateRenderTransform(ShakeOffset));
 }
 
-void UBlindEffectsSubsystem::CaptureFreezeFrame()
-{
-    UWorld* World = GetGameInstance()->GetWorld();
-    if (!World || !FreezeImage.IsValid()) return;
-    const FString Dir = FPaths::ProjectSavedDir() / TEXT("FreezeFrame");
-    IFileManager::Get().MakeDirectory(*Dir, true);
-    FreezePath = Dir / TEXT("flash_freeze.png");
-    IFileManager::Get().Delete(*FreezePath, false, true, true);
 
-    TWeakObjectPtr<UBlindEffectsSubsystem> WeakThis(this);
-    FTimerHandle ShotHandle;
-    World->GetTimerManager().SetTimer(ShotHandle, FTimerDelegate::CreateWeakLambda(this, [WeakThis]()
-    {
-        if (UBlindEffectsSubsystem* Self = WeakThis.Get())
-            FScreenshotRequest::RequestScreenshot(Self->FreezePath, false, false);
-    }), 0.02f, false);
-
-    FTimerHandle LoadHandle;
-    World->GetTimerManager().SetTimer(LoadHandle, FTimerDelegate::CreateWeakLambda(this, [WeakThis]()
-    {
-        UBlindEffectsSubsystem* Self = WeakThis.Get();
-        if (!Self || !Self->FreezeImage.IsValid()) return;
-        UTexture2D* Tex = UKismetRenderingLibrary::ImportFileAsTexture2D(Self, Self->FreezePath);
-        if (!Tex) return;
-        Self->FreezeTexture = Tex;
-        Self->FreezeBrush.SetResourceObject(Tex);
-        Self->FreezeBrush.DrawAs = ESlateBrushDrawType::Image;
-        Self->FreezeBrush.Tiling = ESlateBrushTileType::NoTile;
-        Self->FreezeBrush.ImageSize = Self->ViewportSize;
-        Self->FreezeImage->SetImage(&Self->FreezeBrush);
-        Self->FreezeStart = Self->GetGameInstance()->GetWorld()->GetTimeSeconds();
-        Self->FreezeAlpha = 1.f;
-    }), 0.3f, false);
-}
 
 void UBlindEffectsSubsystem::CaptureStunView()
 {
@@ -575,6 +532,30 @@ void UBlindEffectsSubsystem::PlayTinnitus()
 void UBlindEffectsSubsystem::StopTinnitus()
 {
     if (TinnitusAudio) { TinnitusAudio->Stop(); TinnitusAudio = nullptr; }
+}
+
+// 关闭子系统白屏时把旧覆盖层收干净，白屏改由 HUD 的 VisualEffectsLayer_0 负责。
+void UBlindEffectsSubsystem::ClearFlashVisual()
+{
+    if (FlashImage.IsValid()) FlashImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
+    if (FlashCore.IsValid()) FlashCore->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.97f, 0.92f, 0.f)));
+}
+
+// 关闭震撼画面时把旧覆盖层和已施加的减速/视角平滑一次性收干净。
+void UBlindEffectsSubsystem::ClearStunVisual()
+{
+    if (StunViewImage.IsValid()) StunViewImage->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
+    if (StunWhite.IsValid()) StunWhite->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
+    if (Vignette.IsValid()) Vignette->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 1.f, 1.f, 0.f)));
+    if (StunTint.IsValid()) StunTint->SetColorAndOpacity(FSlateColor(FLinearColor(0.72f, 0.82f, 1.f, 0.f)));
+    UInjuryComponent* Inj = nullptr;
+    if (AcquireInjury(Inj)) Inj->BlindMoveScale = 1.f;
+    UWorld* W = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+    APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr;
+    APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+    UCharacterMovementComponent* CMC = Pawn ? Pawn->FindComponentByClass<UCharacterMovementComponent>() : nullptr;
+    if (CMC && bStunSlowApplied) { CMC->MaxAcceleration = SavedMaxAcceleration; bStunSlowApplied = false; }
+    bRotationInit = false;
 }
 
 void UBlindEffectsSubsystem::DemoTrigger(bool bFlashbang)
