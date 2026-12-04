@@ -190,10 +190,14 @@ bool FInjuryBlindTest::RunTest(const FString&)
     C->OnBlindRequested.AddDynamic(Probe.Get(),&UInjuryEventProbe::Blind);
     C->OnBlindEnded.AddDynamic(Probe.Get(),&UInjuryEventProbe::Ended);
     C->OnDeath.AddDynamic(Probe.Get(),&UInjuryEventProbe::Died);
-    C->FlashDurationSeconds=1; C->BlindInitialOpacity=0.8f; C->TriggerFlashForTest();
+    C->FlashDurationSeconds=1; C->BlindInitialOpacity=0.8f; C->BlindHoldFraction=0.f; C->TriggerFlashForTest();
     TestEqual(TEXT("flash event type"),Probe->LastBlind,EInjuryHeadState::Flashbang);
     TestEqual(TEXT("flash event opacity"),Probe->Opacity,0.8f); TestEqual(TEXT("flash event duration"),Probe->Duration,1.f);
     Test.Advance(0.5f); TestTrue(TEXT("Ease Out opacity at halfway"),FMath::IsNearlyEqual(C->GetBlindOpacity(),0.2f,0.01f));
+    // 满强度保持段：前 BlindHoldFraction 的时间白屏不变淡。
+    C->BlindHoldFraction=0.5f; C->TriggerFlashForTest(); Test.Advance(0.4f);
+    TestTrue(TEXT("hold keeps full opacity"),FMath::IsNearlyEqual(C->GetFlashOpacity(),0.8f,0.01f));
+    C->BlindHoldFraction=0.f;
     auto* Curve=NewObject<UCurveFloat>(C); Curve->FloatCurve.AddKey(0,1); Curve->FloatCurve.AddKey(1,0); C->BlindFadeCurve=Curve;
     C->TriggerFlashForTest(); Test.Advance(0.5f);
     TestTrue(TEXT("editable curve drives alpha"),FMath::IsNearlyEqual(C->GetBlindOpacity(),0.4f,0.01f));
