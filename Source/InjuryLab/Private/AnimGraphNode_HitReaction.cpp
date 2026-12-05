@@ -1,5 +1,5 @@
 #include "AnimGraphNode_HitReaction.h"
-
+#if WITH_EDITORONLY_DATA
 #define LOCTEXT_NAMESPACE "InjuryLabAnimNode"
 
 FText UAnimGraphNode_HitReaction::GetNodeTitle(ENodeTitleType::Type TitleType) const
@@ -18,3 +18,4 @@ FString UAnimGraphNode_HitReaction::GetNodeCategory() const
 }
 
 #undef LOCTEXT_NAMESPACE
+#endif
