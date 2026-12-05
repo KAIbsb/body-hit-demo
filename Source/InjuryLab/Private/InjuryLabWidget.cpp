@@ -75,6 +75,7 @@ void UInjuryLabWidget::RefreshDisplay()
 void UInjuryLabWidget::PlayStunFrame(UImage* Target, float InitialOpacity, float FadeSeconds)
 {
     if (!WidgetTree) return;
+    if (bStunFramePending) return;
     UImage* Image = Target ? Target : Cast<UImage>(WidgetTree->FindWidget(FName(TEXT("VisualEffectsLayer_1"))));
     if (!Image) return;
     ActiveFadeSeconds = FadeSeconds > 0.f ? FadeSeconds : StunFrameFadeSeconds;
@@ -82,9 +83,8 @@ void UInjuryLabWidget::PlayStunFrame(UImage* Target, float InitialOpacity, float
     // 夹帧在当帧渲染时完成，下一帧再贴上去，避免拿到未渲染完的目标。
     if (!CaptureViewFrame()) return;
     StunFrameImage = Image;
-    StunFrameElapsed = 0.f;
-    StunFrameOpacity = 0.f;
-    bStunFrameActive = false;
+    // 记下抓帧时的剩余时间：透明度按"剩余比例"走，正好在震撼结束时降到 0，中间没有恒定不透明段。
+    ActiveFadeRemaining = InjuryComponent ? FMath::Max(0.1f, InjuryComponent->GetStunRemainingSeconds()) : FMath::Max(0.1f, ActiveFadeSeconds);
     bStunFramePending = true;
 }
 
@@ -132,10 +132,12 @@ void UInjuryLabWidget::AdvanceStunFrame(float DeltaTime)
 {
     if (bAutoPlayStunFrame && InjuryComponent)
     {
-        // 通道重新计时（剩余时间跳增）也算一次新的触发，否则持续时间内再按 X 不会换图。
+        // 只要当前没有可显示的定格帧就抓一张：刚被震撼、或者同一轮震撼被重新触发。
+        // 已经有帧在显示时不换图，避免"换图 + 透明度重置"叠在一起造成的突变。
         const bool bStunned = InjuryComponent->IsStunned();
         const float Remaining = InjuryComponent->GetStunRemainingSeconds();
-        if (bStunned && (!bStunWasStunned || Remaining > LastStunRemaining + 0.05f)) PlayStunFrame();
+        const bool bRetriggered = Remaining > LastStunRemaining + 0.3f;
+        if (bStunned && !bStunFrameActive && (!bStunWasStunned || bRetriggered)) PlayStunFrame();
         bStunWasStunned = bStunned;
         LastStunRemaining = Remaining;
     }
@@ -147,19 +149,26 @@ void UInjuryLabWidget::AdvanceStunFrame(float DeltaTime)
         StunFrameBrush.Tiling = ESlateBrushTileType::NoTile;
         StunFrameBrush.ImageSize = FVector2D(StunFrameTarget->SizeX, StunFrameTarget->SizeY);
         StunFrameImage->SetBrush(StunFrameBrush);
-        StunFrameOpacity = ActiveInitialOpacity;
-        StunFrameImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, StunFrameOpacity));
+        StunFrameOpacity = 0.f;
         bStunFramePending = false;
         bStunFrameActive = true;
-        StunFrameElapsed = 0.f;
-        return;
     }
     if (!bStunFrameActive) return;
-    StunFrameElapsed += DeltaTime;
-    const float Remaining = FMath::Clamp(1.f - StunFrameElapsed / FMath::Max(0.01f, ActiveFadeSeconds), 0.f, 1.f);
-    StunFrameOpacity = ActiveInitialOpacity * Remaining;
+    // 透明度按"震撼剩余时间比例"单调衰减：抓帧瞬间接近不透明，之后一路缓慢转向透明，
+    // 与震撼同时结束。（不能用通道透明度：它带保持段，会多出一段恒定不透明。）
+    const float RemainingRatio = InjuryComponent
+        ? FMath::Clamp(InjuryComponent->GetStunRemainingSeconds() / FMath::Max(0.1f, ActiveFadeRemaining), 0.f, 1.f)
+        : 0.f;
+    const float Target = ActiveInitialOpacity * RemainingRatio;
+    StunFrameOpacity = Target > StunFrameOpacity
+        ? FMath::FInterpConstantTo(StunFrameOpacity, Target, DeltaTime, 5.f)
+        : Target;
+    if (StunFrameOpacity <= 0.002f && Target <= 0.002f)
+    {
+        bStunFrameActive = false;
+        StunFrameOpacity = 0.f;
+    }
     StunFrameImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, StunFrameOpacity));
-    if (Remaining <= 0.f) { bStunFrameActive = false; StunFrameOpacity = 0.f; }
 }
 
 // 给闪光层兜一张纯白图：蓝图里已指定图片就尊重蓝图，不覆盖。

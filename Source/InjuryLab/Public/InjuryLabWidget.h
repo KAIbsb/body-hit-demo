@@ -43,6 +43,9 @@ private:
     UPROPERTY() TObjectPtr<UTexture> WhiteTexture;
     FSlateBrush StunFrameBrush;
     float StunFrameOpacity=0, StunFrameElapsed=0, ActiveInitialOpacity=1.f, ActiveFadeSeconds=1.5f;
+    // 抓帧时的震撼剩余时间，用来把透明度归一化成 1 → 0 的比例。
+    float ActiveFadeRemaining=1.f;
     float LastStunRemaining=0;
+    // 上一次抓定格帧时的震撼剩余时间，用来区分同一次震撼和重新触发。
     bool bStunFrameActive=false, bStunFramePending=false, bStunWasStunned=false;
 };

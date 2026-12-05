@@ -202,6 +202,7 @@ bool FInjuryBlindTest::RunTest(const FString&)
     C->TriggerFlashForTest(); Test.Advance(0.5f);
     TestTrue(TEXT("editable curve drives alpha"),FMath::IsNearlyEqual(C->GetBlindOpacity(),0.4f,0.01f));
     C->StunDurationSeconds=2; C->TriggerStunForTest(); TestEqual(TEXT("stun event type"),Probe->LastBlind,EInjuryHeadState::StunGrenade);
+    // 闪光与震撼是两条独立通道：震撼触发不会打断正在衰减的闪光。
     TestTrue(TEXT("flash survives stun"),C->IsFlashed() && C->IsStunned());
     TestTrue(TEXT("both channels have opacity"),C->GetFlashOpacity()>0.f && C->GetStunOpacity()>0.f);
     TestTrue(TEXT("combined opacity is the stronger channel"),FMath::IsNearlyEqual(C->GetBlindOpacity(),FMath::Max(C->GetFlashOpacity(),C->GetStunOpacity()),0.001f));
@@ -214,6 +215,7 @@ bool FInjuryBlindTest::RunTest(const FString&)
     TestEqual(TEXT("expiry restores head state"),C->GetHeadState(),EInjuryHeadState::Normal);
     TestEqual(TEXT("expiry opacity zero"),C->GetBlindOpacity(),0.f);
     TestEqual(TEXT("expiry emits stun end"),Probe->LastEnded,EInjuryHeadState::StunGrenade);
+    // 持续时间内的重复触发要重开计时：视觉覆盖前一次，听觉在监听侧叠加。
     C->FlashDurationSeconds=2; C->TriggerFlashForTest(); Test.Advance(0.3f); C->FlashDurationSeconds=0.1f; C->TriggerFlashForTest();
     TestTrue(TEXT("same type re-trigger covers the previous flash"),C->GetFlashRemainingSeconds()<0.2f);
     TestTrue(TEXT("re-trigger restores full opacity"),FMath::IsNearlyEqual(C->GetFlashOpacity(),0.8f,0.01f));

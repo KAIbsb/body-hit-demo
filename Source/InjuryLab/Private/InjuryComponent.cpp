@@ -337,7 +337,7 @@ void UInjuryComponent::TriggerBlindness(EInjuryHeadState Type)
     if (Index==INDEX_NONE || IsDead() || !GetWorld()) return;
     const float ConfigDuration=Index==0 ? FlashDurationSeconds : StunDurationSeconds;
     if (!FMath::IsFinite(ConfigDuration) || ConfigDuration<=0 || !FMath::IsFinite(BlindInitialOpacity)) return;
-    // 同类型再次触发只覆盖自己这条通道，另一条通道继续独立衰减。
+    // 同类型再次触发：重开这条通道的计时并重新广播，视觉上覆盖前一次（另一条通道独立衰减）。
     FInjuryBlindChannel& Channel=BlindChannels[Index];
     Channel.Duration=ConfigDuration; Channel.InitialOpacity=FMath::Clamp(BlindInitialOpacity,0.f,1.f);
     Channel.EaseExponent=FMath::IsFinite(BlindEaseOutExponent) ? FMath::Max(1.f,BlindEaseOutExponent) : 2.f;
