@@ -79,6 +79,7 @@ void UInjuryLabWidget::PlayStunFrame(UImage* Target, float InitialOpacity, float
     UImage* Image = Target ? Target : Cast<UImage>(WidgetTree->FindWidget(FName(TEXT("VisualEffectsLayer_1"))));
     if (!Image) return;
     ActiveFadeSeconds = FadeSeconds > 0.f ? FadeSeconds : StunFrameFadeSeconds;
+    // 每次都从头开始：重新抓一张当前画面、不透明度回到满强度、按本次剩余时间重新衰减。
     ActiveInitialOpacity = FMath::Clamp(InitialOpacity >= 0.f ? InitialOpacity : StunFrameInitialOpacity, 0.f, 1.f);
     // 夹帧在当帧渲染时完成，下一帧再贴上去，避免拿到未渲染完的目标。
     if (!CaptureViewFrame()) return;
@@ -115,14 +116,17 @@ UTextureRenderTarget2D* UInjuryLabWidget::CaptureViewFrame()
         ViewCapture->bCaptureEveryFrame = false;
         ViewCapture->bCaptureOnMovement = false;
         ViewCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-        // 稀疏截帧时保持渲染状态，避免每张图都从头重建导致闪烁或残留。
-        ViewCapture->bAlwaysPersistRenderingState = true;
+        // 不能保留渲染状态：时域抗锯齿的历史会跨帧累积，导致后面每一张截图都带着上一张的残影
+        // （连续触发时表现为"截图一直保留着第一次不透明的画面"）。每次抓帧都从头渲染。
+        ViewCapture->bAlwaysPersistRenderingState = false;
         ViewCapture->RegisterComponent();
     }
     APlayerCameraManager* Cam = PC->PlayerCameraManager;
     ViewCapture->TextureTarget = StunFrameTarget;
     ViewCapture->SetWorldLocationAndRotation(Cam->GetCameraLocation(), Cam->GetCameraRotation());
     ViewCapture->FOVAngle = Cam->GetFOVAngle();
+    // 抓帧前清空目标，确保新图不与上一张混合。
+    UKismetRenderingLibrary::ClearRenderTarget2D(this, StunFrameTarget, FLinearColor(0.f, 0.f, 0.f, 1.f));
     ViewCapture->CaptureScene();
     UE_LOG(LogTemp, Log, TEXT("StunFrame: captured %.2f"), World->GetTimeSeconds());
     return StunFrameTarget;
