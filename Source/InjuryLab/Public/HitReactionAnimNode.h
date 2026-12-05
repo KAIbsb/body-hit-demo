@@ -15,12 +15,18 @@ struct INJURYLAB_API FAnimNode_HitReaction : public FAnimNode_SkeletalControlBas
     UPROPERTY(EditAnywhere, Category="Bones", meta=(DisplayName="参与骨骼"))
     TArray<FBoneReference> Bones;
 
-    // 腿部 IK：命中腿时躯干/髋会动，但脚保持站立位置，只让膝盖顶出。
-    UPROPERTY(EditAnywhere, Category="Legs")
+    // 腿部 IK：命中腿时脚踩在原地，改成“膝盖弯曲、身体微沉”，而不是整条腿摆动。
+    UPROPERTY(EditAnywhere, Category="Legs", meta=(DisplayName="启用腿部 IK"))
     bool bKeepFeetPlanted = true;
-    // 脚允许被带动的比例：0 = 完全钉住，1 = 完全跟随骨骼旋转。
-    UPROPERTY(EditAnywhere, Category="Legs", meta=(ClampMin="0", ClampMax="1"))
-    float FootSlip = 0.1f;
+    // 屈膝角度 = 弹簧角度 × 该倍率。腿直着站着时膝盖没有弯曲余地，所以需要放大。
+    UPROPERTY(EditAnywhere, Category="Legs", meta=(DisplayName="屈膝倍率", ClampMin="0.0", ClampMax="5.0"))
+    float LegBendScale = 1.8f;
+    // 单次受击最多弯多少度；太大就会出现明显下蹲。
+    UPROPERTY(EditAnywhere, Category="Legs", meta=(DisplayName="最大屈膝角度", ClampMin="0.0", ClampMax="90.0"))
+    float MaxLegBendDegrees = 35.f;
+    // 屈膝造成的“缩短”由髋下沉和脚跟抬起分摊：0 = 脚完全钉在原点，髋扛全部；1 = 髋不动，脚抬全部。
+    UPROPERTY(EditAnywhere, Category="Legs", meta=(DisplayName="髋下沉占比", ClampMin="0.0", ClampMax="1.0"))
+    float HipDropShare = 0.4f;
     UPROPERTY(EditAnywhere, Category="Legs") FBoneReference LeftThigh;
     UPROPERTY(EditAnywhere, Category="Legs") FBoneReference LeftCalf;
     UPROPERTY(EditAnywhere, Category="Legs") FBoneReference LeftFoot;
@@ -37,7 +43,11 @@ struct INJURYLAB_API FAnimNode_HitReaction : public FAnimNode_SkeletalControlBas
 private:
     // 游戏线程写、求值线程读，因此必须是纯值类型的副本。
     TArray<FRotator> CachedRotations;
+    TArray<float> CachedAngles;
+    TArray<FVector> CachedPoles;
     FRotator OffsetForBone(FName BoneName) const;
-    // 用双骨骼 IK 把踝关节拉回站立位置，膝盖朝原弯膝平面顶出。
+    float AngleForBone(FName BoneName) const;
+    FVector PoleForBone(FName BoneName) const;
+    // 命中腿时用双骨骼 IK 把脚钉在原地，膝盖朝冲击方向顶出，缺的腿长由髋下沉和脚跟抬起补。
     void SolveLeg(FComponentSpacePoseContext& Output, const FBoneReference& Thigh, const FBoneReference& Calf, const FBoneReference& Foot, TArray<FBoneTransform>& OutBoneTransforms) const;
 };

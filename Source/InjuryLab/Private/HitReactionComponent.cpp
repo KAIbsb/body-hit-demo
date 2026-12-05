@@ -10,8 +10,8 @@ UHitReactionComponent::UHitReactionComponent()
     RegionScale.Add(EInjuryRegion::Torso, 0.5f);
     RegionScale.Add(EInjuryRegion::LeftArm, 1.f);
     RegionScale.Add(EInjuryRegion::RightArm, 1.f);
-    RegionScale.Add(EInjuryRegion::LeftLeg, 0.8f);
-    RegionScale.Add(EInjuryRegion::RightLeg, 0.8f);
+    RegionScale.Add(EInjuryRegion::LeftLeg, 1.f);
+    RegionScale.Add(EInjuryRegion::RightLeg, 1.f);
 }
 
 USkeletalMeshComponent* UHitReactionComponent::GetTargetMesh() const
@@ -85,23 +85,24 @@ void UHitReactionComponent::ApplyHit(FName BoneName, FVector WorldDirection, flo
 
     const float Angle = FMath::Clamp(MaxAngleDegrees * 0.5f * Strength * ScaleForBone(BoneName), 0.f, MaxAngleDegrees);
     UE_LOG(LogTemp, Warning, TEXT("HitReaction: bone=%s axis=%s angle=%.1f"), *BoneName.ToString(), *Axis.ToString(), Angle);
-    PushSpring(BoneName, Axis, Angle, 0.f);
+    PushSpring(BoneName, Axis, Angle, 0.f, DirComponent);
 
     // 沿父链往上带，每层再乘一次 ParentShare：打手肘会顺带带到上臂和锁骨。
     float Share = FMath::Clamp(ParentShare, 0.f, 1.f);
     FName ParentBone = Mesh->GetParentBone(BoneName);
     for (int32 Level = 0; Level < ParentLevels && Share > 0.01f && !ParentBone.IsNone(); ++Level)
     {
-        PushSpring(ParentBone, Axis, Angle * Share, 0.f);
+        PushSpring(ParentBone, Axis, Angle * Share, 0.f, DirComponent);
         Share *= FMath::Clamp(ParentShare, 0.f, 1.f);
         ParentBone = Mesh->GetParentBone(ParentBone);
     }
 }
 
-void UHitReactionComponent::PushSpring(FName BoneName, const FVector& AxisComponent, float Angle, float Velocity)
+void UHitReactionComponent::PushSpring(FName BoneName, const FVector& AxisComponent, float Angle, float Velocity, const FVector& ImpactDirection)
 {
     FHitReactionSpring& Spring = Springs.FindOrAdd(BoneName);
     Spring.Axis = AxisComponent;
+    Spring.ImpactDirection = ImpactDirection;
     Spring.Angle = FMath::Clamp(Spring.Angle + Angle, -MaxAngleDegrees, MaxAngleDegrees);
     Spring.Velocity += Velocity;
 }
@@ -109,6 +110,18 @@ void UHitReactionComponent::PushSpring(FName BoneName, const FVector& AxisCompon
 void UHitReactionComponent::ResetReactions()
 {
     Springs.Reset();
+}
+
+float UHitReactionComponent::GetBoneAngleDegrees(FName BoneName) const
+{
+    const FHitReactionSpring* Spring = Springs.Find(BoneName);
+    return Spring ? Spring->Angle : 0.f;
+}
+
+FVector UHitReactionComponent::GetBoneImpactDirection(FName BoneName) const
+{
+    const FHitReactionSpring* Spring = Springs.Find(BoneName);
+    return Spring ? Spring->ImpactDirection : FVector::ForwardVector;
 }
 
 bool UHitReactionComponent::IsBoneReacting(FName BoneName) const

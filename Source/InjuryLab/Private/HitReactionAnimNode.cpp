@@ -32,10 +32,26 @@ FRotator FAnimNode_HitReaction::OffsetForBone(FName BoneName) const
     return FRotator::ZeroRotator;
 }
 
+float FAnimNode_HitReaction::AngleForBone(FName BoneName) const
+{
+    for (int32 Index = 0; Index < Bones.Num() && Index < CachedAngles.Num(); ++Index)
+        if (Bones[Index].BoneName == BoneName) return CachedAngles[Index];
+    return 0.f;
+}
+
+FVector FAnimNode_HitReaction::PoleForBone(FName BoneName) const
+{
+    for (int32 Index = 0; Index < Bones.Num() && Index < CachedPoles.Num(); ++Index)
+        if (Bones[Index].BoneName == BoneName) return CachedPoles[Index];
+    return FVector::ForwardVector;
+}
+
 void FAnimNode_HitReaction::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
     for (FBoneReference& Bone : Bones) Bone.Initialize(RequiredBones);
     CachedRotations.SetNumZeroed(Bones.Num());
+    CachedAngles.SetNumZeroed(Bones.Num());
+    CachedPoles.Init(FVector::ForwardVector, Bones.Num());
 }
 
 bool FAnimNode_HitReaction::IsValidToEvaluate(const USkeleton* Skeleton, const FBoneContainer& RequiredBones)
@@ -56,11 +72,14 @@ void FAnimNode_HitReaction::UpdateInternal(const FAnimationUpdateContext& Contex
                 Component = Owner->FindComponentByClass<UHitReactionComponent>();
     }
     CachedRotations.SetNum(Bones.Num());
+    CachedAngles.SetNum(Bones.Num());
+    CachedPoles.SetNum(Bones.Num());
     for (int32 Index = 0; Index < Bones.Num(); ++Index)
     {
-        CachedRotations[Index] = Component && Bones[Index].IsValidToEvaluate()
-            ? Component->GetBoneRotationOffset(Bones[Index].BoneName)
-            : FRotator::ZeroRotator;
+        const bool bValid = Component && Bones[Index].IsValidToEvaluate();
+        CachedRotations[Index] = bValid ? Component->GetBoneRotationOffset(Bones[Index].BoneName) : FRotator::ZeroRotator;
+        CachedAngles[Index] = bValid ? Component->GetBoneAngleDegrees(Bones[Index].BoneName) : 0.f;
+        CachedPoles[Index] = bValid ? Component->GetBoneImpactDirection(Bones[Index].BoneName) : FVector::ForwardVector;
     }
 }
 
@@ -100,44 +119,82 @@ void FAnimNode_HitReaction::SolveLeg(FComponentSpacePoseContext& Output, const F
     const FCompactPoseBoneIndex FootIndex = Foot.GetCompactPoseIndex(RequiredBones);
     if (ThighIndex.GetInt() < 0 || CalfIndex.GetInt() < 0 || FootIndex.GetInt() < 0) return;
 
-    const FQuat ThighOffset(OffsetForBone(Thigh.BoneName));
-    const FQuat CalfOffset(OffsetForBone(Calf.BoneName));
-    if (ThighOffset.IsIdentity() && CalfOffset.IsIdentity()) return;
-
     const FTransform ThighXform = Output.Pose.GetComponentSpaceTransform(ThighIndex);
     const FTransform CalfXform = Output.Pose.GetComponentSpaceTransform(CalfIndex);
     const FTransform FootXform = Output.Pose.GetComponentSpaceTransform(FootIndex);
-    const FVector Hip = ThighXform.GetLocation();
+
+    const float ThighAngle = AngleForBone(Thigh.BoneName);
+    const float CalfAngle = AngleForBone(Calf.BoneName);
+    const float SpringAngle = FMath::Max(FMath::Abs(ThighAngle), FMath::Abs(CalfAngle));
+    if (SpringAngle < 0.2f)
+    {
+        // 只打到脚：没有屈膝可言，脚自己转一下即可。
+        const FRotator FootOffset = OffsetForBone(Foot.BoneName);
+        if (FootOffset.IsNearlyZero()) return;
+        FTransform NewFoot = FootXform;
+        NewFoot.SetRotation(FQuat(FootOffset) * FootXform.GetRotation());
+        OutBoneTransforms.Add(FBoneTransform(FootIndex, NewFoot));
+        return;
+    }
+
+    const FVector Hip0 = ThighXform.GetLocation();
     const FVector Knee0 = CalfXform.GetLocation();
     const FVector Ankle0 = FootXform.GetLocation();
-    const float UpperLength = (Knee0 - Hip).Size();
+    const float UpperLength = (Knee0 - Hip0).Size();
     const float LowerLength = (Ankle0 - Knee0).Size();
     if (UpperLength < KINDA_SMALL_NUMBER || LowerLength < KINDA_SMALL_NUMBER) return;
+    const float StraightLength = UpperLength + LowerLength;
+    const float StandDistance = (Ankle0 - Hip0).Size();
+    if (StandDistance < KINDA_SMALL_NUMBER) return;
 
-    // 先算不做 IK 时踝会被带到哪里，再按 FootSlip 混合出目标位置：0 完全钉住，1 完全跟随。
-    const FVector KneeDriven = Hip + ThighOffset.RotateVector(Knee0 - Hip);
-    const FVector AnkleDriven = KneeDriven + CalfOffset.RotateVector(ThighOffset.RotateVector(Ankle0 - Knee0));
-    const FVector Target = FMath::Lerp(Ankle0, AnkleDriven, FMath::Clamp(FootSlip, 0.f, 1.f));
+    // 站立时腿基本是直的，膝盖几乎没有弯曲自由度：要保持脚不动，就必须让髋微沉 / 脚跟微抬来“腾出”腿长。
+    const float BendDegrees = FMath::Clamp(SpringAngle * LegBendScale, 0.f, MaxLegBendDegrees);
+    if (BendDegrees < 0.5f) return;
+    const float BendRadians = FMath::DegreesToRadians(BendDegrees);
+    const float NeededDistance = FMath::Sqrt(UpperLength * UpperLength + LowerLength * LowerLength
+                                             + 2.f * UpperLength * LowerLength * FMath::Cos(BendRadians));
+    const float Compression = FMath::Max(0.f, StandDistance - NeededDistance);
+    if (Compression < 0.02f)
+    {
+        // 一点余量都没有（腿完全伸直且不允许下沉），退回刚性旋转，至少还有反馈。
+        const FRotator ThighOffset = OffsetForBone(Thigh.BoneName);
+        if (ThighOffset.IsNearlyZero()) return;
+        FTransform NewThigh = ThighXform;
+        NewThigh.SetRotation(FQuat(ThighOffset) * ThighXform.GetRotation());
+        OutBoneTransforms.Add(FBoneTransform(ThighIndex, NewThigh));
+        return;
+    }
 
-    // 双骨骼 IK：髋固定，把踝拉回 Target，膝盖沿原弯膝平面顶出。
-    FVector ToTarget = Target - Hip;
-    float Distance = ToTarget.Size();
+    // 缩短量分摊：一部分髋下沉（躯干带着一起下去一点），一部分脚跟抬起。两者都只在竖直方向，脚不会横向滑走。
+    const float Share = FMath::Clamp(HipDropShare, 0.f, 1.f);
+    const FVector Up = FVector::UpVector;
+    const FVector Hip = Hip0 - Up * Compression * Share;
+    const FVector Ankle = Ankle0 + Up * Compression * (1.f - Share);
+    FVector ToAnkle = Ankle - Hip;
+    const float Distance = ToAnkle.Size();
     if (Distance < KINDA_SMALL_NUMBER) return;
-    Distance = FMath::Clamp(Distance, FMath::Abs(UpperLength - LowerLength) + 0.01f, UpperLength + LowerLength - 0.01f);
-    const FVector Axis = ToTarget.GetSafeNormal();
-    FVector Pole = (Knee0 - Hip) - Axis * ((Knee0 - Hip) | Axis);
-    if (Pole.SizeSquared() < KINDA_SMALL_NUMBER) Pole = FVector::CrossProduct(Axis, FVector::UpVector);
-    if (Pole.SizeSquared() < KINDA_SMALL_NUMBER) Pole = FVector::CrossProduct(Axis, FVector::RightVector);
+    const FVector Axis = ToAnkle / Distance;
+
+    // 膝盖朝冲击方向顶出（子弹把膝盖顶弯），退化时用原弯膝平面、再退化用角色右方向。
+    FVector Pole = PoleForBone(FMath::Abs(ThighAngle) >= FMath::Abs(CalfAngle) ? Thigh.BoneName : Calf.BoneName);
+    Pole -= Axis * (Pole | Axis);
+    if (Pole.SizeSquared() < KINDA_SMALL_NUMBER)
+    {
+        Pole = (Knee0 - Hip0) - Axis * ((Knee0 - Hip0) | Axis);
+        if (Pole.SizeSquared() < KINDA_SMALL_NUMBER) Pole = FVector::CrossProduct(Axis, Up);
+        if (Pole.SizeSquared() < KINDA_SMALL_NUMBER) Pole = FVector::CrossProduct(Axis, FVector::RightVector);
+    }
     Pole = Pole.GetSafeNormal();
+
     const float AlongAxis = (UpperLength * UpperLength - LowerLength * LowerLength + Distance * Distance) / (2.f * Distance);
     const float Height = FMath::Sqrt(FMath::Max(0.f, UpperLength * UpperLength - AlongAxis * AlongAxis));
     const FVector Knee = Hip + Axis * AlongAxis + Pole * Height;
-    const FVector Ankle = Hip + Axis * Distance;
 
     // 用“原方向 → 新方向”的最小旋转套到原旋转上，保留骨骼自身的扭转。
-    const FQuat ThighDelta = FQuat::FindBetweenNormals((Knee0 - Hip).GetSafeNormal(), (Knee - Hip).GetSafeNormal());
+    const FQuat ThighDelta = FQuat::FindBetweenNormals((Knee0 - Hip0).GetSafeNormal(), (Knee - Hip).GetSafeNormal());
     FTransform NewThigh = ThighXform;
     NewThigh.SetRotation(ThighDelta * ThighXform.GetRotation());
+    NewThigh.SetLocation(Hip);
     const FQuat CalfDelta = FQuat::FindBetweenNormals((Ankle0 - Knee0).GetSafeNormal(), (Ankle - Knee).GetSafeNormal());
     FTransform NewCalf = CalfXform;
     NewCalf.SetRotation(CalfDelta * CalfXform.GetRotation());

@@ -13,6 +13,8 @@ struct FHitReactionSpring
     UPROPERTY() FVector Axis = FVector::ForwardVector;
     UPROPERTY() float Angle = 0.f;
     UPROPERTY() float Velocity = 0.f;
+    // 冲击方向，组件空间；腿部 IK 用它决定膝盖往哪边顶。
+    UPROPERTY() FVector ImpactDirection = FVector::ForwardVector;
 };
 
 /**
@@ -45,6 +47,9 @@ public:
     // 组件空间的旋转偏移，接动画蓝图的 Modify Bone：叠加到现有旋转即可。
     UFUNCTION(BlueprintPure, Category="HitReaction") FRotator GetBoneRotationOffset(FName BoneName) const;
     UFUNCTION(BlueprintPure, Category="HitReaction") bool IsBoneReacting(FName BoneName) const;
+    // 当前弹簧角度（度，带符号）与该骨骼受到的冲击方向（组件空间），供动画节点算腿部 IK。
+    UFUNCTION(BlueprintPure, Category="HitReaction") float GetBoneAngleDegrees(FName BoneName) const;
+    UFUNCTION(BlueprintPure, Category="HitReaction") FVector GetBoneImpactDirection(FName BoneName) const;
     UFUNCTION(BlueprintCallable, Category="HitReaction") void ResetReactions();
     UFUNCTION(BlueprintPure, Category="HitReaction") class USkeletalMeshComponent* GetTargetMesh() const;
 
@@ -52,7 +57,7 @@ protected:
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 private:
     UPROPERTY() TMap<FName, FHitReactionSpring> Springs;
-    void PushSpring(FName BoneName, const FVector& AxisComponent, float Angle, float Velocity);
+    void PushSpring(FName BoneName, const FVector& AxisComponent, float Angle, float Velocity, const FVector& ImpactDirection);
     float ScaleForBone(FName BoneName) const;
     // 骨骼指向子骨骼的方向（组件空间）：左右肢体用同一套解剖方向，避免镜像骨骼的轴标签反向。
     FVector BoneDirection(const class USkeletalMeshComponent& Mesh, FName BoneName);
