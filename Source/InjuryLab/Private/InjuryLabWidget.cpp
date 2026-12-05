@@ -107,8 +107,9 @@ UTextureRenderTarget2D* UInjuryLabWidget::CaptureViewFrame()
     const FVector2D ViewSize = UWidgetLayoutLibrary::GetViewportSize(this);
     const int32 W = FMath::Clamp(FMath::RoundToInt(ViewSize.X), 2, 8192);
     const int32 H = FMath::Clamp(FMath::RoundToInt(ViewSize.Y), 2, 8192);
-    if (!StunFrameTarget || StunFrameTarget->SizeX != W || StunFrameTarget->SizeY != H)
-        StunFrameTarget = UKismetRenderingLibrary::CreateRenderTarget2D(this, W, H, RTF_RGBA8_SRGB);
+    // 每次抓帧都新建渲染目标：同一个目标反复写入时 Slate 侧不保证重绘（表现为画面一直是第一张），
+    // 同时也能彻底避免上一次的画面残留。旧的交给 GC。
+    StunFrameTarget = UKismetRenderingLibrary::CreateRenderTarget2D(this, W, H, RTF_RGBA8_SRGB);
     if (!StunFrameTarget) return nullptr;
     if (!ViewCapture)
     {
@@ -136,12 +137,11 @@ void UInjuryLabWidget::AdvanceStunFrame(float DeltaTime)
 {
     if (bAutoPlayStunFrame && InjuryComponent)
     {
-        // 只要当前没有可显示的定格帧就抓一张：刚被震撼、或者同一轮震撼被重新触发。
-        // 已经有帧在显示时不换图，避免"换图 + 透明度重置"叠在一起造成的突变。
+        // 刚被震撼、或者同一轮震撼被重新触发，都重新抓一张并从头衰减。
         const bool bStunned = InjuryComponent->IsStunned();
         const float Remaining = InjuryComponent->GetStunRemainingSeconds();
         const bool bRetriggered = Remaining > LastStunRemaining + 0.3f;
-        if (bStunned && !bStunFrameActive && (!bStunWasStunned || bRetriggered)) PlayStunFrame();
+        if (bStunned && (!bStunWasStunned || bRetriggered)) PlayStunFrame();
         bStunWasStunned = bStunned;
         LastStunRemaining = Remaining;
     }
