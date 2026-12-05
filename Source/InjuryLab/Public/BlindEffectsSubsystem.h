@@ -41,6 +41,7 @@ private:
     void StopTinnitus();
     void ClearStunVisual();
     void ClearFlashVisual();
+    void UpdateTinnitus();
 
     TSharedPtr<SOverlay> Root;
     TSharedPtr<SImage> FlashImage;
@@ -62,6 +63,7 @@ private:
     UPROPERTY() TObjectPtr<UTexture2D> StunViewTexture;
     UPROPERTY() TObjectPtr<USoundBase> TinnitusAsset;
     UPROPERTY() TObjectPtr<UAudioComponent> TinnitusAudio;
+    float TinnitusStartTime = -1.f;
 
     FString StunViewPath;
     FVector2D ViewportSize = FVector2D(1280.f, 720.f);

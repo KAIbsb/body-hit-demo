@@ -243,6 +243,7 @@ bool UBlindEffectsSubsystem::Tick(float DeltaSeconds)
         }
     }
 
+    UpdateTinnitus();
     if (S->bEnableFlashVisual)
     {
         UpdateFlash(Flash);
@@ -515,23 +516,32 @@ void UBlindEffectsSubsystem::PlayTinnitus()
         ToPlay = Wave;
     }
 
-    TinnitusAudio = UGameplayStatics::SpawnSound2D(this, ToPlay, FMath::Clamp(UBlindEffectsSettings::Get()->TinnitusVolume, 0.f, 1.f));
-    if (TinnitusAudio && GetGameInstance()->GetWorld())
+    // 起播音量交给每帧的衰减包络，避免一上来就是满音量。
+    TinnitusAudio = UGameplayStatics::SpawnSound2D(this, ToPlay, 1.f);
+    if (TinnitusAudio)
     {
-        const float Len = static_cast<float>(ToPlay->GetDuration());
-        FTimerHandle FadeHandle;
-        TWeakObjectPtr<UBlindEffectsSubsystem> WeakThis(this);
-        GetGameInstance()->GetWorld()->GetTimerManager().SetTimer(FadeHandle, FTimerDelegate::CreateWeakLambda(this, [WeakThis]()
-        {
-            if (UBlindEffectsSubsystem* Self = WeakThis.Get())
-                if (Self->TinnitusAudio && Self->TinnitusAudio->IsPlaying()) Self->TinnitusAudio->FadeOut(1.5f, 0.f);
-        }), FMath::Max(0.1f, Len - 1.6f), false);
+        TinnitusStartTime = GetGameInstance() && GetGameInstance()->GetWorld() ? GetGameInstance()->GetWorld()->GetTimeSeconds() : 0.f;
+        UpdateTinnitus();
     }
 }
 
 void UBlindEffectsSubsystem::StopTinnitus()
 {
     if (TinnitusAudio) { TinnitusAudio->Stop(); TinnitusAudio = nullptr; }
+    TinnitusStartTime = -1.f;
+}
+
+// 耳鸣随时长按平方衰减，到点直接停：短促、不刺耳。
+void UBlindEffectsSubsystem::UpdateTinnitus()
+{
+    if (!TinnitusAudio || TinnitusStartTime < 0.f) return;
+    UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+    if (!World) return;
+    const UBlindEffectsSettings* S = UBlindEffectsSettings::Get();
+    const float Span = FMath::Max(0.2f, S->TinnitusSeconds);
+    const float Remaining = FMath::Clamp(1.f - (World->GetTimeSeconds() - TinnitusStartTime) / Span, 0.f, 1.f);
+    if (Remaining <= 0.f) { StopTinnitus(); return; }
+    TinnitusAudio->SetVolumeMultiplier(FMath::Clamp(S->TinnitusVolume, 0.f, 1.f) * Remaining * Remaining);
 }
 
 // 关闭子系统白屏时把旧覆盖层收干净，白屏改由 HUD 的 VisualEffectsLayer_0 负责。

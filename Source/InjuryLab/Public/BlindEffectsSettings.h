@@ -45,7 +45,11 @@ public:
     float StunVignetteStrength = 0.9f;
 
     UPROPERTY(config, EditAnywhere, Category = "震撼弹", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-    float TinnitusVolume = 0.9f;
+    float TinnitusVolume = 0.4f;
+
+    // 耳鸣持续时间与衰减：音量按 (剩余比例)^2 递减，到点直接停。
+    UPROPERTY(config, EditAnywhere, Category = "震撼弹", meta = (ClampMin = "0.2", ClampMax = "10.0"))
+    float TinnitusSeconds = 1.8f;
 
     static const UBlindEffectsSettings* Get() { return GetDefault<UBlindEffectsSettings>(); }
 };
