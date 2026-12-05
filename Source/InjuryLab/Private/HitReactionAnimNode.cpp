@@ -8,10 +8,13 @@ FAnimNode_HitReaction::FAnimNode_HitReaction()
 {
     // 默认覆盖人形常用骨骼；命中哪根就动哪根，多余的节点开销可以忽略。
     const TCHAR* Defaults[] = {
-        TEXT("head"), TEXT("neck_01"), TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"),
+        TEXT("head"), TEXT("neck_01"), TEXT("neck_02"),
+        // UE5 Manny 的脊柱是 5 节：只写 3 节会导致打胸部（spine_04/05）完全没有反应。
+        TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05"),
         TEXT("clavicle_l"), TEXT("clavicle_r"), TEXT("upperarm_l"), TEXT("upperarm_r"),
         TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("hand_l"), TEXT("hand_r"),
-        TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"), TEXT("foot_l"), TEXT("foot_r") };
+        TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"),
+        TEXT("foot_l"), TEXT("foot_r"), TEXT("ball_l"), TEXT("ball_r") };
     for (const TCHAR* Name : Defaults)
     {
         FBoneReference& Ref = Bones.AddDefaulted_GetRef();
@@ -48,6 +51,24 @@ FVector FAnimNode_HitReaction::PoleForBone(FName BoneName) const
 
 void FAnimNode_HitReaction::InitializeBoneReferences(const FBoneContainer& RequiredBones)
 {
+    // 老资产里存的是早期那份不完整的骨骼表（缺 spine_04/05），这里自动补齐默认人形骨骼，
+    // 免得每个用到的动画蓝图都要手动往数组里加。
+    if (bAppendDefaultHumanoidBones)
+    {
+        const TCHAR* Defaults[] = {
+            TEXT("head"), TEXT("neck_01"), TEXT("neck_02"),
+            TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05"),
+            TEXT("clavicle_l"), TEXT("clavicle_r"), TEXT("upperarm_l"), TEXT("upperarm_r"),
+            TEXT("lowerarm_l"), TEXT("lowerarm_r"), TEXT("hand_l"), TEXT("hand_r"),
+            TEXT("thigh_l"), TEXT("thigh_r"), TEXT("calf_l"), TEXT("calf_r"),
+            TEXT("foot_l"), TEXT("foot_r"), TEXT("ball_l"), TEXT("ball_r") };
+        for (const TCHAR* Name : Defaults)
+        {
+            const FName BoneName(Name);
+            const bool bPresent = Bones.ContainsByPredicate([BoneName](const FBoneReference& Ref) { return Ref.BoneName == BoneName; });
+            if (!bPresent) Bones.AddDefaulted_GetRef().BoneName = BoneName;
+        }
+    }
     for (FBoneReference& Bone : Bones) Bone.Initialize(RequiredBones);
     CachedRotations.SetNumZeroed(Bones.Num());
     CachedAngles.SetNumZeroed(Bones.Num());

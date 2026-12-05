@@ -15,6 +15,11 @@ struct INJURYLAB_API FAnimNode_HitReaction : public FAnimNode_SkeletalControlBas
     UPROPERTY(EditAnywhere, Category="Bones", meta=(DisplayName="参与骨骼"))
     TArray<FBoneReference> Bones;
 
+    // 初始化时自动补齐默认人形骨骼（头、颈 1/2、脊柱 1-5、锁骨、上肢、下肢、脚掌）。
+    // 老资产里存的骨骼表可能不完整，开着这个就不用逐个动画蓝图手动加。
+    UPROPERTY(EditAnywhere, Category="Bones", meta=(DisplayName="自动补齐人形骨骼"))
+    bool bAppendDefaultHumanoidBones = true;
+
     // 腿部 IK：命中腿时脚踩在原地，改成“膝盖弯曲、身体微沉”，而不是整条腿摆动。
     UPROPERTY(EditAnywhere, Category="Legs", meta=(DisplayName="启用腿部 IK"))
     bool bKeepFeetPlanted = true;
