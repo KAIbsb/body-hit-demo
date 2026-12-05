@@ -25,8 +25,8 @@ ATargetDummy::ATargetDummy()
 
 void ATargetDummy::HandleHit(const FHitResult& Hit, float Strength)
 {
-    UE_LOG(LogTemp, Warning, TEXT("TargetDummy: HandleHit bone=%s actor=%s hasComp=%d"),
-        *Hit.BoneName.ToString(), *GetName(), HitReaction?1:0);
+    UE_LOG(LogTemp, Verbose, TEXT("TargetDummy: HandleHit bone=%s actor=%s"),
+        *Hit.BoneName.ToString(), *GetName());
     if (HitReaction) HitReaction->ApplyHitFromTrace(Hit, Strength);
 }
 
