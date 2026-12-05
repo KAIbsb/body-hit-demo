@@ -123,6 +123,9 @@ public:
     UFUNCTION(BlueprintPure, Category="Injury|Parts") float GetPartHealthPercent(EInjuryRegion Region) const;
     UFUNCTION(BlueprintPure, Category="Injury|Parts") float GetPartMaxHealth(EInjuryRegion Region) const;
     UFUNCTION(BlueprintPure, Category="Injury|Hit") EInjuryRegion ResolveRegion(FName BoneName) const;
+    // 不依赖组件实例的骨骼名解析，供靶人这类没有 InjuryComponent 的对象复用。
+    UFUNCTION(BlueprintPure, Category="Injury|Hit") static EInjuryBodyPart ResolveBodyPartByBoneName(FName BoneName);
+    UFUNCTION(BlueprintPure, Category="Injury|Hit") static EInjuryRegion ResolveRegionByBoneName(FName BoneName);
 
     UFUNCTION(BlueprintPure, Category="Injury|Hit") EInjuryBodyPart ResolveBodyPart(FName BoneName) const;
     UFUNCTION(BlueprintCallable, Category="Injury|Health") void ApplyHealthDamage(float Amount);

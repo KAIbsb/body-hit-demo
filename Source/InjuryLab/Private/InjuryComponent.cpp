@@ -211,6 +211,11 @@ void UInjuryComponent::HandlePointDamage(AActor*, float Damage, AController*, FV
 EInjuryBodyPart UInjuryComponent::ResolveBodyPart(FName BoneName) const
 {
     if (const auto* Override=BoneOverrides.Find(BoneName)) return *Override;
+    return ResolveBodyPartByBoneName(BoneName);
+}
+EInjuryRegion UInjuryComponent::ResolveRegionByBoneName(FName BoneName) { return ToRegion(ResolveBodyPartByBoneName(BoneName)); }
+EInjuryBodyPart UInjuryComponent::ResolveBodyPartByBoneName(FName BoneName)
+{
     const FString N=BoneName.ToString().ToLower();
     const bool L=N.EndsWith(TEXT("_l")), R=N.EndsWith(TEXT("_r"));
     if (N==TEXT("head") || N.StartsWith(TEXT("neck"))) return EInjuryBodyPart::Head;
